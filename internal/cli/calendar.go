@@ -69,20 +69,20 @@ func newCalendarEventsCreateCommand(cfg *appConfig) *cobra.Command {
 	var timezone string
 	var attendees []string
 	var sendUpdates string
+	var allDay bool
 
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a Google Calendar event",
+		Long: "Create a Google Calendar event.\n\n" +
+			"All-day events: pass --all-day with --start YYYY-MM-DD; --end is optional and exclusive " +
+			"(the day after the last day). Bare dates for both --start and --end also make an all-day event.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := commandContext(cmd)
 
-			startRFC3339, err := parseCalendarDateTime(start, timezone)
+			startValue, endValue, isAllDay, err := resolveCreateRange(start, end, timezone, allDay)
 			if err != nil {
-				return fmt.Errorf("parse start: %w", err)
-			}
-			endRFC3339, err := parseCalendarDateTime(end, timezone)
-			if err != nil {
-				return fmt.Errorf("parse end: %w", err)
+				return err
 			}
 
 			client, err := googlecalendar.NewClient(ctx, cfg.calendarConfig())
@@ -93,11 +93,12 @@ func newCalendarEventsCreateCommand(cfg *appConfig) *cobra.Command {
 			event, err := client.CreateEvent(ctx, googlecalendar.CreateEventOptions{
 				CalendarID:  calendarID,
 				Summary:     summary,
-				Start:       startRFC3339,
-				End:         endRFC3339,
+				Start:       startValue,
+				End:         endValue,
 				TimeZone:    timezone,
 				Attendees:   attendees,
 				SendUpdates: sendUpdates,
+				AllDay:      isAllDay,
 			})
 			if err != nil {
 				return err
@@ -109,12 +110,12 @@ func newCalendarEventsCreateCommand(cfg *appConfig) *cobra.Command {
 
 	addEventMutationFlags(cmd, &calendarID, &timezone, &sendUpdates)
 	cmd.Flags().StringVar(&summary, "summary", "", "event title")
-	cmd.Flags().StringVar(&start, "start", "", "event start time, RFC3339 or YYYY-MM-DD HH:MM")
-	cmd.Flags().StringVar(&end, "end", "", "event end time, RFC3339 or YYYY-MM-DD HH:MM")
+	cmd.Flags().StringVar(&start, "start", "", "event start: RFC3339, YYYY-MM-DD HH:MM, or YYYY-MM-DD for all-day")
+	cmd.Flags().StringVar(&end, "end", "", "event end: RFC3339, YYYY-MM-DD HH:MM, or YYYY-MM-DD for all-day (exclusive; optional with --all-day)")
+	cmd.Flags().BoolVar(&allDay, "all-day", false, "make an all-day event; --start/--end are dates and --end defaults to one day")
 	cmd.Flags().StringArrayVar(&attendees, "attendee", nil, "attendee email address; repeat for multiple attendees")
 	_ = cmd.MarkFlagRequired("summary")
 	_ = cmd.MarkFlagRequired("start")
-	_ = cmd.MarkFlagRequired("end")
 
 	return cmd
 }
@@ -237,8 +238,10 @@ func newCalendarEventsUpdateCommand(cfg *appConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update EVENT_ID --field FIELD=VALUE",
 		Short: "Update a Google Calendar event",
-		Long:  "Update a Google Calendar event. Repeat --field for multiple updates. Supported fields: summary, description, location, start, end, attendee.",
-		Args:  cobra.ExactArgs(1),
+		Long: "Update a Google Calendar event. Repeat --field for multiple updates. Supported fields: summary, description, location, start, end, attendee.\n\n" +
+			"A bare YYYY-MM-DD start/end makes the event all-day (end is exclusive), e.g. --field start=2026-11-26 --field end=2026-11-27. " +
+			"Update start and end together when switching between all-day and timed.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := commandContext(cmd)
 			fields := make([]googlecalendar.EventFieldUpdate, 0, len(rawFields))
@@ -417,6 +420,9 @@ func parseCalendarEventFieldUpdate(raw, timezone string) (googlecalendar.EventFi
 	}
 	switch field.Field {
 	case "start", "end":
+		if googlecalendar.IsDate(field.Value) {
+			return field, nil
+		}
 		parsed, err := parseCalendarDateTime(field.Value, timezone)
 		if err != nil {
 			return field, fmt.Errorf("parse %s: %w", field.Field, err)
@@ -424,6 +430,35 @@ func parseCalendarEventFieldUpdate(raw, timezone string) (googlecalendar.EventFi
 		field.Value = parsed
 	}
 	return field, nil
+}
+
+// resolveCreateRange returns the start and end to send for a new event and
+// whether it is all-day. Bare dates for both start and end mean all-day.
+func resolveCreateRange(start, end, timezone string, allDay bool) (string, string, bool, error) {
+	start = strings.TrimSpace(start)
+	end = strings.TrimSpace(end)
+	if !allDay && googlecalendar.IsDate(start) && googlecalendar.IsDate(end) {
+		allDay = true
+	}
+	if allDay {
+		startDate, endDate, err := googlecalendar.AllDayRange(start, end)
+		if err != nil {
+			return "", "", false, err
+		}
+		return startDate, endDate, true, nil
+	}
+	if end == "" {
+		return "", "", false, fmt.Errorf("--end is required unless --all-day is set")
+	}
+	startRFC3339, err := parseCalendarDateTime(start, timezone)
+	if err != nil {
+		return "", "", false, fmt.Errorf("parse start: %w", err)
+	}
+	endRFC3339, err := parseCalendarDateTime(end, timezone)
+	if err != nil {
+		return "", "", false, fmt.Errorf("parse end: %w", err)
+	}
+	return startRFC3339, endRFC3339, false, nil
 }
 
 func parseCalendarDateTime(value, timezone string) (string, error) {

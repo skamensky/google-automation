@@ -7,6 +7,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/skamensky/google-automation/internal/cache"
 	"github.com/skamensky/google-automation/internal/googleauth"
@@ -34,6 +35,10 @@ type CreateEventOptions struct {
 	TimeZone    string
 	Attendees   []string
 	SendUpdates string
+	// AllDay makes Start and End calendar dates (YYYY-MM-DD). End is
+	// exclusive, as in the Calendar API: a one-day event on the 26th ends on
+	// the 27th. An empty End means a single day.
+	AllDay bool
 }
 
 type ListEventsOptions struct {
@@ -133,7 +138,7 @@ func (c *Client) CreateEvent(ctx context.Context, opts CreateEventOptions) (*cal
 	if opts.Start == "" {
 		return nil, fmt.Errorf("start is required")
 	}
-	if opts.End == "" {
+	if opts.End == "" && !opts.AllDay {
 		return nil, fmt.Errorf("end is required")
 	}
 	if opts.TimeZone == "" {
@@ -152,16 +157,19 @@ func (c *Client) CreateEvent(ctx context.Context, opts CreateEventOptions) (*cal
 	}
 
 	event := &calendar.Event{
-		Summary: opts.Summary,
-		Start: &calendar.EventDateTime{
-			DateTime: opts.Start,
-			TimeZone: opts.TimeZone,
-		},
-		End: &calendar.EventDateTime{
-			DateTime: opts.End,
-			TimeZone: opts.TimeZone,
-		},
+		Summary:   opts.Summary,
 		Attendees: attendees,
+	}
+	if opts.AllDay {
+		start, end, err := AllDayRange(opts.Start, opts.End)
+		if err != nil {
+			return nil, err
+		}
+		event.Start = &calendar.EventDateTime{Date: start}
+		event.End = &calendar.EventDateTime{Date: end}
+	} else {
+		event.Start = &calendar.EventDateTime{DateTime: opts.Start, TimeZone: opts.TimeZone}
+		event.End = &calendar.EventDateTime{DateTime: opts.End, TimeZone: opts.TimeZone}
 	}
 
 	created, err := c.service.Events.Insert(opts.CalendarID, event).
@@ -268,10 +276,8 @@ func (c *Client) UpdateEvent(ctx context.Context, opts UpdateEventOptions) (*cal
 	if err != nil {
 		return nil, err
 	}
-	for _, field := range opts.Fields {
-		if err := applyEventFieldUpdate(event, field, opts.TimeZone); err != nil {
-			return nil, err
-		}
+	if err := ApplyEventFieldUpdates(event, opts.Fields, opts.TimeZone); err != nil {
+		return nil, err
 	}
 
 	updated, err := c.service.Events.Update(opts.CalendarID, opts.EventID, event).
@@ -378,6 +384,81 @@ var eventUpdateFieldSet = map[string]struct{}{
 	"summary":     {},
 }
 
+// DateLayout is the layout of an all-day event's date.
+const DateLayout = "2006-01-02"
+
+// IsDate reports whether value is a bare calendar date (YYYY-MM-DD).
+func IsDate(value string) bool {
+	_, err := time.Parse(DateLayout, strings.TrimSpace(value))
+	return err == nil
+}
+
+// AllDayRange validates an all-day range. end is exclusive; an empty end
+// means the single day start.
+func AllDayRange(start, end string) (string, string, error) {
+	start = strings.TrimSpace(start)
+	end = strings.TrimSpace(end)
+	startDay, err := time.Parse(DateLayout, start)
+	if err != nil {
+		return "", "", fmt.Errorf("all-day start %q must be YYYY-MM-DD", start)
+	}
+	if end == "" {
+		return start, startDay.AddDate(0, 0, 1).Format(DateLayout), nil
+	}
+	endDay, err := time.Parse(DateLayout, end)
+	if err != nil {
+		return "", "", fmt.Errorf("all-day end %q must be YYYY-MM-DD", end)
+	}
+	if !endDay.After(startDay) {
+		return "", "", fmt.Errorf("all-day end %s must be after start %s (end is exclusive: a one-day event on %s ends on %s)", end, start, start, startDay.AddDate(0, 0, 1).Format(DateLayout))
+	}
+	return start, end, nil
+}
+
+// ApplyEventFieldUpdates applies field updates to a fetched event and
+// prepares it to be sent back with Events.Update.
+func ApplyEventFieldUpdates(event *calendar.Event, fields []EventFieldUpdate, timezone string) error {
+	for _, field := range fields {
+		if err := applyEventFieldUpdate(event, field, timezone); err != nil {
+			return err
+		}
+	}
+	if event.Start != nil && event.End != nil {
+		startAllDay := event.Start.Date != ""
+		endAllDay := event.End.Date != ""
+		if startAllDay != endAllDay {
+			return fmt.Errorf("start and end must both be dates (YYYY-MM-DD, all-day) or both be times; update both start and end together")
+		}
+		if startAllDay && event.End.Date <= event.Start.Date {
+			return fmt.Errorf("all-day end %s must be after start %s (end is exclusive)", event.End.Date, event.Start.Date)
+		}
+	}
+	normalizeReminders(event)
+	return nil
+}
+
+// normalizeReminders makes reminders survive a full Events.Update. Go drops
+// useDefault=false from the JSON, the API then assumes useDefault=true, and
+// rejects the request because overrides are also set.
+func normalizeReminders(event *calendar.Event) {
+	if event.Reminders == nil {
+		return
+	}
+	if len(event.Reminders.Overrides) > 0 {
+		event.Reminders.UseDefault = false
+	}
+	event.Reminders.ForceSendFields = appendUnique(event.Reminders.ForceSendFields, "UseDefault")
+}
+
+func appendUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
 func applyEventFieldUpdate(event *calendar.Event, field EventFieldUpdate, timezone string) error {
 	switch field.Field {
 	case "summary":
@@ -387,9 +468,9 @@ func applyEventFieldUpdate(event *calendar.Event, field EventFieldUpdate, timezo
 	case "location":
 		event.Location = field.Value
 	case "start":
-		event.Start = &calendar.EventDateTime{DateTime: field.Value, TimeZone: timezone}
+		event.Start = eventDateTime(field.Value, timezone)
 	case "end":
-		event.End = &calendar.EventDateTime{DateTime: field.Value, TimeZone: timezone}
+		event.End = eventDateTime(field.Value, timezone)
 	case "attendee":
 		if !hasAttendee(event.Attendees, field.Value) {
 			event.Attendees = append(event.Attendees, &calendar.EventAttendee{Email: field.Value})
@@ -398,6 +479,15 @@ func applyEventFieldUpdate(event *calendar.Event, field EventFieldUpdate, timezo
 		return fmt.Errorf("unsupported update field %q; supported fields: %s", field.Field, strings.Join(SupportedEventUpdateFields(), ","))
 	}
 	return nil
+}
+
+// eventDateTime makes an all-day date for a bare YYYY-MM-DD value and a
+// timed value otherwise.
+func eventDateTime(value, timezone string) *calendar.EventDateTime {
+	if IsDate(value) {
+		return &calendar.EventDateTime{Date: strings.TrimSpace(value)}
+	}
+	return &calendar.EventDateTime{DateTime: value, TimeZone: timezone}
 }
 
 func hasAttendee(attendees []*calendar.EventAttendee, email string) bool {

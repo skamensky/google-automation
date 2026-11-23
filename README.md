@@ -12,6 +12,7 @@ google-automation auth scopes
 google-automation auth logout
 google-automation calendar calendars list
 google-automation calendar events create --summary "Dinner" --start "2026-06-10 20:00" --end "2026-06-10 21:00" --attendee person@example.com
+google-automation calendar events create --summary "Day off" --start 2026-06-10 --all-day --attendee person@example.com
 google-automation calendar events list --today
 google-automation calendar events search "Dinner" --from "2026-06-10" --to "2026-06-17"
 google-automation calendar events get EVENT_ID
@@ -197,6 +198,8 @@ go run . calendar events create --summary "Dinner" --start "2026-06-10 20:00" --
 go run . calendar events list --today
 go run . calendar events search "Dinner" --from "2026-06-10" --to "2026-06-17"
 go run . calendar events update EVENT_ID --field start="2026-06-10 20:30" --field end="2026-06-10 21:30"
+go run . calendar events create --summary "Trip" --start 2026-06-10 --end 2026-06-13 --all-day
+go run . calendar events update EVENT_ID --field start=2026-06-10 --field end=2026-06-11
 go run . calendar freebusy --calendar-id primary --from "2026-06-10 09:00" --to "2026-06-10 17:00"
 go run . contacts list --page-size 25
 go run . contacts list --json
@@ -233,6 +236,12 @@ go run . gmail get-message MESSAGE_ID --format metadata --output message.json
 go run . gmail get-thread THREAD_ID --format full --output thread.json
 go run . gmail addresses export --workers 4 --output addresses.csv
 ```
+
+All-day events use bare `YYYY-MM-DD` dates. The end date is exclusive, as in the
+Calendar API: a one-day event on June 10 ends on June 11. With `--all-day`, `--end`
+is optional and defaults to one day. Bare dates for both `--start` and `--end` also
+make an all-day event. `events update` with date-only `start`/`end` turns an event
+all-day; update both together when switching between all-day and timed.
 
 Note: Google rejected the Keep API scope for this OAuth client with `invalid_scope`, so Keep is not included in the default login bundle.
 
