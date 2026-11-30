@@ -160,7 +160,7 @@ go build ./...
 ## Nix build and development
 
 This project owns an independent `flake.nix` and `flake.lock`, separate from the
-Spawnkit machine configuration. Linux x86_64 and aarch64 outputs are declared;
+spawn-kit machine configuration. Linux x86_64 and aarch64 outputs are declared;
 x86_64 is build-tested. No OAuth login or credentials are needed to build/test.
 
 ```bash
