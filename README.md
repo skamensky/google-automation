@@ -16,6 +16,7 @@ google-automation calendar events create --summary "Day off" --start 2026-06-10 
 google-automation calendar events list --today
 google-automation calendar events search "Dinner" --from "2026-06-10" --to "2026-06-17"
 google-automation calendar events get EVENT_ID
+google-automation calendar events respond EVENT_ID --response accepted   # or --ical-uid UID from the invite's .ics
 google-automation calendar events update EVENT_ID --field summary="New title"
 google-automation calendar events delete EVENT_ID --yes
 google-automation calendar freebusy --from "2026-06-10 09:00" --to "2026-06-10 17:00"
