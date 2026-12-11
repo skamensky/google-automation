@@ -523,3 +523,75 @@ func eventMatchesAttendees(event *calendar.Event, attendees []string) bool {
 	}
 	return false
 }
+
+type RespondEventOptions struct {
+	CalendarID string
+	// EventID or ICalUID names the event; ICalUID is the UID line of an
+	// invitation's .ics, for invitations that carry no Calendar link.
+	EventID     string
+	ICalUID     string
+	Response    string
+	SendUpdates string
+}
+
+// ValidResponses are the attendee answers Google Calendar accepts.
+var ValidResponses = []string{"accepted", "declined", "tentative"}
+
+// RespondToEvent answers an invitation as the calendar's owner: it sets the
+// owner's own attendee responseStatus, and by default Google tells the organizer.
+func (c *Client) RespondToEvent(ctx context.Context, opts RespondEventOptions) (*calendar.Event, error) {
+	if opts.CalendarID == "" {
+		opts.CalendarID = "primary"
+	}
+	if opts.SendUpdates == "" {
+		opts.SendUpdates = "all"
+	}
+	valid := false
+	for _, r := range ValidResponses {
+		valid = valid || opts.Response == r
+	}
+	if !valid {
+		return nil, fmt.Errorf("response must be one of %s", strings.Join(ValidResponses, ", "))
+	}
+	eventID := opts.EventID
+	if eventID == "" {
+		if opts.ICalUID == "" {
+			return nil, fmt.Errorf("an event ID or an iCalendar UID is required")
+		}
+		found, err := c.service.Events.List(opts.CalendarID).ICalUID(opts.ICalUID).Context(ctx).Do()
+		if err != nil {
+			return nil, fmt.Errorf("find calendar event with UID %q: %w", opts.ICalUID, err)
+		}
+		if len(found.Items) == 0 {
+			return nil, fmt.Errorf("no event with UID %q on calendar %q", opts.ICalUID, opts.CalendarID)
+		}
+		eventID = found.Items[0].Id
+	}
+	event, err := c.GetEvent(ctx, GetEventOptions{CalendarID: opts.CalendarID, EventID: eventID})
+	if err != nil {
+		return nil, err
+	}
+	if err := SetOwnResponse(event, opts.Response); err != nil {
+		return nil, err
+	}
+	patch := &calendar.Event{Attendees: event.Attendees}
+	updated, err := c.service.Events.Patch(opts.CalendarID, eventID, patch).
+		SendUpdates(opts.SendUpdates).
+		Context(ctx).
+		Do()
+	if err != nil {
+		return nil, fmt.Errorf("respond to calendar event %q: %w", eventID, err)
+	}
+	return updated, nil
+}
+
+// SetOwnResponse marks the calendar owner's attendee entry (Self) with response.
+func SetOwnResponse(event *calendar.Event, response string) error {
+	for _, attendee := range event.Attendees {
+		if attendee.Self {
+			attendee.ResponseStatus = response
+			return nil
+		}
+	}
+	return fmt.Errorf("event %q has no attendee entry for this calendar's owner: it is not an invitation", event.Id)
+}

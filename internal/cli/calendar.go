@@ -58,6 +58,7 @@ func newCalendarEventsCommand(cfg *appConfig) *cobra.Command {
 	cmd.AddCommand(newCalendarEventsGetCommand(cfg))
 	cmd.AddCommand(newCalendarEventsUpdateCommand(cfg))
 	cmd.AddCommand(newCalendarEventsDeleteCommand(cfg))
+	cmd.AddCommand(newCalendarEventsRespondCommand(cfg))
 	return cmd
 }
 
@@ -489,4 +490,45 @@ func defaultCalendarTimezone(timezone string) string {
 		return "Asia/Jerusalem"
 	}
 	return timezone
+}
+
+func newCalendarEventsRespondCommand(cfg *appConfig) *cobra.Command {
+	var calendarID, icalUID, response, sendUpdates string
+	cmd := &cobra.Command{
+		Use:   "respond [EVENT_ID] --response accepted|declined|tentative",
+		Short: "Answer an invitation (RSVP) as the calendar's owner",
+		Long: "Answer an invitation as the calendar's owner. Name the event by its ID, or by --ical-uid (the UID line of the invitation's .ics). " +
+			"Google tells the organizer unless --send-updates none.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			eventID := ""
+			if len(args) == 1 {
+				eventID = args[0]
+			}
+			if (eventID == "") == (icalUID == "") {
+				return fmt.Errorf("give exactly one of EVENT_ID or --ical-uid")
+			}
+			ctx := commandContext(cmd)
+			client, err := googlecalendar.NewClient(ctx, cfg.calendarConfig())
+			if err != nil {
+				return err
+			}
+			event, err := client.RespondToEvent(ctx, googlecalendar.RespondEventOptions{
+				CalendarID:  calendarID,
+				EventID:     eventID,
+				ICalUID:     icalUID,
+				Response:    response,
+				SendUpdates: sendUpdates,
+			})
+			if err != nil {
+				return err
+			}
+			return googlecalendar.WriteJSON(cmd.OutOrStdout(), event)
+		},
+	}
+	cmd.Flags().StringVar(&calendarID, "calendar-id", "primary", "calendar ID")
+	cmd.Flags().StringVar(&icalUID, "ical-uid", "", "the invitation's iCalendar UID instead of an event ID")
+	cmd.Flags().StringVar(&response, "response", "accepted", "accepted, declined or tentative")
+	cmd.Flags().StringVar(&sendUpdates, "send-updates", "all", "Google Calendar sendUpdates value: all, externalOnly, or none")
+	return cmd
 }

@@ -86,3 +86,19 @@ func TestApplyEventFieldUpdatesKeepsDefaultReminders(t *testing.T) {
 		t.Fatalf("unexpected reminders: %s", raw)
 	}
 }
+
+func TestSetOwnResponse(t *testing.T) {
+	event := &calendar.Event{Id: "e1", Attendees: []*calendar.EventAttendee{
+		{Email: "organizer@example.com", Organizer: true, ResponseStatus: "accepted"},
+		{Email: "me@example.com", Self: true, ResponseStatus: "needsAction"},
+	}}
+	if err := SetOwnResponse(event, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	if event.Attendees[1].ResponseStatus != "accepted" || event.Attendees[0].ResponseStatus != "accepted" {
+		t.Fatalf("unexpected attendees %+v %+v", event.Attendees[0], event.Attendees[1])
+	}
+	if err := SetOwnResponse(&calendar.Event{Id: "e2"}, "accepted"); err == nil {
+		t.Fatal("an event without the owner as attendee must fail")
+	}
+}
