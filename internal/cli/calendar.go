@@ -239,7 +239,7 @@ func newCalendarEventsUpdateCommand(cfg *appConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update EVENT_ID --field FIELD=VALUE",
 		Short: "Update a Google Calendar event",
-		Long: "Update a Google Calendar event. Repeat --field for multiple updates. Supported fields: summary, description, location, start, end, attendee.\n\n" +
+		Long: "Update a Google Calendar event. Repeat --field for multiple updates. Supported fields: summary, description, location, start, end, attendee (adds a guest), remove-attendee (removes one).\n\n" +
 			"A bare YYYY-MM-DD start/end makes the event all-day (end is exclusive), e.g. --field start=2026-11-26 --field end=2026-11-27. " +
 			"Update start and end together when switching between all-day and timed.",
 		Args: cobra.ExactArgs(1),

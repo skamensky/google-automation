@@ -376,12 +376,13 @@ func WriteJSON(w io.Writer, value any) error {
 }
 
 var eventUpdateFieldSet = map[string]struct{}{
-	"attendee":    {},
-	"description": {},
-	"end":         {},
-	"location":    {},
-	"start":       {},
-	"summary":     {},
+	"attendee":        {},
+	"description":     {},
+	"remove-attendee": {},
+	"end":             {},
+	"location":        {},
+	"start":           {},
+	"summary":         {},
 }
 
 // DateLayout is the layout of an all-day event's date.
@@ -474,6 +475,20 @@ func applyEventFieldUpdate(event *calendar.Event, field EventFieldUpdate, timezo
 	case "attendee":
 		if !hasAttendee(event.Attendees, field.Value) {
 			event.Attendees = append(event.Attendees, &calendar.EventAttendee{Email: field.Value})
+		}
+	case "remove-attendee":
+		if !hasAttendee(event.Attendees, field.Value) {
+			return fmt.Errorf("%s is not a guest of this event", field.Value)
+		}
+		kept := make([]*calendar.EventAttendee, 0, len(event.Attendees))
+		for _, attendee := range event.Attendees {
+			if attendee == nil || !strings.EqualFold(strings.TrimSpace(attendee.Email), strings.TrimSpace(field.Value)) {
+				kept = append(kept, attendee)
+			}
+		}
+		event.Attendees = kept
+		if len(kept) == 0 {
+			event.ForceSendFields = appendUnique(event.ForceSendFields, "Attendees")
 		}
 	default:
 		return fmt.Errorf("unsupported update field %q; supported fields: %s", field.Field, strings.Join(SupportedEventUpdateFields(), ","))

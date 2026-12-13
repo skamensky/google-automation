@@ -102,3 +102,22 @@ func TestSetOwnResponse(t *testing.T) {
 		t.Fatal("an event without the owner as attendee must fail")
 	}
 }
+
+func TestApplyEventFieldUpdatesRemovesAttendee(t *testing.T) {
+	event := &calendar.Event{Attendees: []*calendar.EventAttendee{{Email: "a@example.com"}, {Email: "B@example.com"}}}
+	if err := ApplyEventFieldUpdates(event, []EventFieldUpdate{{Field: "remove-attendee", Value: "b@example.com"}}, "Asia/Jerusalem"); err != nil {
+		t.Fatal(err)
+	}
+	if len(event.Attendees) != 1 || event.Attendees[0].Email != "a@example.com" {
+		t.Fatalf("unexpected attendees %+v", event.Attendees)
+	}
+	if err := ApplyEventFieldUpdates(event, []EventFieldUpdate{{Field: "remove-attendee", Value: "a@example.com"}}, "Asia/Jerusalem"); err != nil {
+		t.Fatal(err)
+	}
+	if len(event.Attendees) != 0 {
+		t.Fatalf("the last guest must go too: %+v", event.Attendees)
+	}
+	if err := ApplyEventFieldUpdates(event, []EventFieldUpdate{{Field: "remove-attendee", Value: "c@example.com"}}, "Asia/Jerusalem"); err == nil {
+		t.Fatal("removing someone who is not a guest must fail")
+	}
+}
