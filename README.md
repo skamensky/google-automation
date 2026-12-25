@@ -161,10 +161,13 @@ google-automation --no-cache contacts search shmuel
 `cache sync` copies Gmail (all but the contents of attachments) and contacts to the `cache` schema of the
 personal cloud's Postgres, whose tables are described in `infra/oracle/postgres/cache.sql` of
 `skamensky/safe-phone`. The first run downloads everything; a run that was interrupted goes on where it
-stopped. Later runs read Gmail's history and the People API's sync token, so a run with nothing new makes
-about five requests. Once a week, or when Google no longer has the history, it compares a complete listing.
-Spam, trash and drafts are kept with their labels, and mail deleted from Gmail is deleted from the copy. It
-only reads from Google.
+stopped. Later runs read Gmail's history, the People API's sync token and Drive's changes, so a run with
+nothing new makes about seven requests. Once a week, or when Google no longer has the history, it compares a
+complete listing. Spam, trash and drafts are kept with their labels, and mail deleted from Gmail is deleted
+from the copy. It only reads from Google.
+
+It also copies the names, folders, owners, dates and links of the files in My Drive and shared with the account,
+never their contents. Shared drives are left out, and a file that moves into one leaves the copy.
 
 `cache query` runs one SELECT on a login that can read those tables and nothing else. Both take their
 personal-cloud key from the personal-secrets helper (`PERSONAL_SECRETS` names another one). On a host without it,

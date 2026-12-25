@@ -16,8 +16,8 @@ import (
 func newCacheCommand(cfg *appConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cache",
-		Short: "Search the copy of Gmail and contacts in the personal cloud with SQL, and keep it up to date",
-		Long: "Search the copy of Gmail and contacts in the personal cloud with SQL, and keep it up to date.\n" +
+		Short: "Search the copy of Gmail, contacts and the Drive file list in the personal cloud with SQL, and keep it up to date",
+		Long: "Search the copy of Gmail, contacts and the Drive file list in the personal cloud with SQL, and keep it up to date.\n" +
 			"All output is JSON. This is not the local response cache that --no-cache and --cache-dir set.",
 	}
 	cmd.AddCommand(newCacheQueryCommand(), newCacheStatusCommand(), newCacheSyncCommand(cfg))
@@ -31,7 +31,7 @@ func newCacheQueryCommand() *cobra.Command {
 		Use:   "query SQL|-",
 		Short: "Run one SELECT; - reads it from standard input",
 		Long: "Run one SELECT; - reads it from standard input. The login can only read these tables:\n" +
-			"  gmail_messages, gmail_attachments, gmail_labels, contacts, contact_groups, syncs\n" +
+			"  gmail_messages, gmail_attachments, gmail_labels, contacts, contact_groups, drive_files, syncs\n" +
 			"The answer is {\"rows\", \"count\", \"truncated\", \"ms\"}.",
 		Example: `  google-automation cache query --param '%חשמל%' "select id, received_at, subject from gmail_messages where subject ilike \$1 order by received_at desc"`,
 		Args:    cobra.ExactArgs(1),
@@ -78,7 +78,7 @@ func newCacheSyncCommand(cfg *appConfig) *cobra.Command {
 	var full bool
 	cmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Copy what changed in Gmail and contacts since the last sync; the first one copies everything",
+		Short: "Copy what changed in Gmail, contacts and Drive since the last sync; the first one copies everything",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if account == "" {

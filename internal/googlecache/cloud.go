@@ -1,4 +1,4 @@
-// Package googlecache keeps a copy of a Google account's mail and contacts in the personal cloud's Postgres
+// Package googlecache keeps a copy of a Google account's mail, contacts and Drive file list in the personal cloud's Postgres
 // (safe-phone/infra/oracle, postgres/cache.sql) and queries it. It only ever reads from Google.
 package googlecache
 
@@ -173,7 +173,8 @@ func Status(ctx context.Context) (json.RawMessage, error) {
 	answer, err := Query(ctx, `select account, source, synced_at, extract(epoch from now() - synced_at)::int as seconds_old,
 		changed_at, reconciled_at, cursor is not null as complete, error, error_since,
 		case source when 'gmail' then (select count(*) from gmail_messages m where m.account = s.account)
-			else (select count(*) from contacts c where c.account = s.account) end as records
+			when 'contacts' then (select count(*) from contacts c where c.account = s.account)
+			else (select count(*) from drive_files f where f.account = s.account) end as records
 		from syncs s order by account, source`, nil, 0)
 	if err != nil {
 		return nil, err

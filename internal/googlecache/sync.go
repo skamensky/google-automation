@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+	drive "google.golang.org/api/drive/v3"
 	gmail "google.golang.org/api/gmail/v1"
 	"google.golang.org/api/googleapi"
 	people "google.golang.org/api/people/v1"
@@ -48,6 +49,7 @@ type Result struct {
 	Running bool   `json:"already_running,omitempty"`
 	Gmail   counts `json:"gmail"`
 	Contact counts `json:"contacts"`
+	Drive   counts `json:"drive"`
 	Seconds string `json:"seconds"`
 }
 
@@ -71,6 +73,7 @@ type syncer struct {
 	cloud  *cloud
 	gmail  *gmail.UsersService
 	people *people.Service
+	drive  *drive.Service
 
 	withheld atomic.Int32
 }
@@ -101,7 +104,7 @@ func Sync(ctx context.Context, o Options) (*Result, error) {
 		return nil, err
 	}
 	// The timeout is what ends a connection that died while the laptop slept.
-	o.Auth.Scopes = []string{gmail.GmailReadonlyScope, people.ContactsReadonlyScope}
+	o.Auth.Scopes = []string{gmail.GmailReadonlyScope, people.ContactsReadonlyScope, drive.DriveMetadataReadonlyScope}
 	client, err := googleauth.NewClient(context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: time.Minute}), o.Auth)
 	if err != nil {
 		return nil, err
@@ -115,17 +118,21 @@ func Sync(ctx context.Context, o Options) (*Result, error) {
 	if s.people, err = people.New(client); err != nil {
 		return nil, err
 	}
+	if s.drive, err = drive.New(client); err != nil {
+		return nil, err
+	}
 	var states map[string]state
 	if err := s.cloud.call(ctx, "sync_state", map[string]any{"p_account": o.Account}, &states); err != nil {
 		return nil, err
 	}
-	// One source failing does not hold up the other.
+	// One source failing does not hold up the others.
 	out.Gmail, err = s.run(ctx, "gmail", states["gmail"], s.syncGmail)
 	out.Gmail.Withheld = int(s.withheld.Load())
-	var other error
-	out.Contact, other = s.run(ctx, "contacts", states["contacts"], s.syncContacts)
+	var contacts, files error
+	out.Contact, contacts = s.run(ctx, "contacts", states["contacts"], s.syncContacts)
+	out.Drive, files = s.run(ctx, "drive", states["drive"], s.syncDrive)
 	out.Seconds = fmt.Sprintf("%.1f", time.Since(start).Seconds())
-	return out, errors.Join(err, other)
+	return out, errors.Join(err, contacts, files)
 }
 
 func (s *syncer) run(ctx context.Context, source string, from state, fn func(context.Context, state) (counts, string, error)) (counts, error) {
@@ -140,6 +147,11 @@ func (s *syncer) run(ctx context.Context, source string, from state, fn func(con
 		done["p_cursor"], done["p_error"] = nil, fmt.Sprintf("%.500s", err.Error())
 	}
 	return n, errors.Join(err, s.cloud.call(ctx, "sync_done", done, nil))
+}
+
+// full tells whether to go through a complete listing instead of the changes since the cursor.
+func (s *syncer) full(from state) bool {
+	return s.Full || from.Cursor == "" || from.ReconciledAt == nil || time.Since(*from.ReconciledAt) > reconcileEvery
 }
 
 func (s *syncer) syncGmail(ctx context.Context, from state) (n counts, cursor string, err error) {
@@ -163,8 +175,7 @@ func (s *syncer) syncGmail(ctx context.Context, from state) (n counts, cursor st
 		return
 	}
 
-	full := s.Full || from.Cursor == "" || from.ReconciledAt == nil || time.Since(*from.ReconciledAt) > reconcileEvery
-	if !full {
+	if !s.full(from) {
 		n, cursor, err = s.gmailHistory(ctx, from.Cursor)
 		var e *googleapi.Error
 		if !errors.As(err, &e) || e.Code != http.StatusNotFound {
@@ -495,7 +506,7 @@ func (s *syncer) syncContacts(ctx context.Context, from state) (n counts, cursor
 			break
 		}
 	}
-	n.Full = s.Full || from.Cursor == "" || from.ReconciledAt == nil || time.Since(*from.ReconciledAt) > reconcileEvery
+	n.Full = s.full(from)
 	contacts, deleted := []*contact{}, []string{}
 	list := func() error {
 		contacts, deleted = contacts[:0], deleted[:0]
