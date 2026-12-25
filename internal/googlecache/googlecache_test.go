@@ -98,6 +98,7 @@ type world struct {
 	mailbox map[string][]string // id -> labels
 	history string              // the answer to history.list; empty means too old
 	poison  string              // an id the database refuses
+	held    string              // an id Gmail lists and does not hand over
 	busy    int                 // answers that are 429 first
 	stored  map[string][]string
 	done    map[string]any
@@ -148,6 +149,10 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 		labels, ok := w.mailbox[id]
 		if !ok {
 			http.Error(rw, `{"error":{"code":404}}`, 404)
+			return
+		}
+		if id == w.held {
+			http.Error(rw, `{"error":{"code":400,"message":"Precondition check failed.","errors":[{"reason":"failedPrecondition","message":"Precondition check failed."}]}}`, 400)
 			return
 		}
 		answer(map[string]any{"id": id, "labelIds": labels, "internalDate": "1700000000000", "payload": map[string]any{"mimeType": "text/plain"}})
@@ -255,6 +260,17 @@ func TestSyncGmail(t *testing.T) {
 		t.Fatalf("old history: %+v %v", n, err)
 	}
 	same("old history")
+
+	w.held, w.mailbox["held"] = "held", []string{"INBOX"}
+	w.mailbox["after"] = []string{"INBOX"}
+	if n, err := sync(state{}); err != nil || n.Stored != 1 || s.withheld.Load() != 1 || w.done["p_cursor"] != "900" {
+		t.Fatalf("a withheld message: %+v %v, %d", n, err, s.withheld.Load())
+	}
+	w.held = ""
+	if n, err := sync(state{}); err != nil || n.Stored != 1 {
+		t.Fatalf("handed over later: %+v %v", n, err)
+	}
+	same("withheld")
 
 	s.Account = "other@example.invalid"
 	if _, err := sync(state{}); err == nil {

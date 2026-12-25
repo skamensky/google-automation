@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -55,6 +56,7 @@ type counts struct {
 	Stored     int  `json:"stored"`
 	Relabelled int  `json:"relabelled,omitempty"`
 	Deleted    int  `json:"deleted"`
+	Withheld   int  `json:"withheld,omitempty"` // messages Gmail lists but would not hand over
 }
 
 func (c counts) changed() bool { return c.Stored+c.Relabelled+c.Deleted > 0 }
@@ -69,6 +71,8 @@ type syncer struct {
 	cloud  *cloud
 	gmail  *gmail.UsersService
 	people *people.Service
+
+	withheld atomic.Int32
 }
 
 // Sync brings the cache up to date. The first run, or the next after an interrupted one, downloads
@@ -117,6 +121,7 @@ func Sync(ctx context.Context, o Options) (*Result, error) {
 	}
 	// One source failing does not hold up the other.
 	out.Gmail, err = s.run(ctx, "gmail", states["gmail"], s.syncGmail)
+	out.Gmail.Withheld = int(s.withheld.Load())
 	var other error
 	out.Contact, other = s.run(ctx, "contacts", states["contacts"], s.syncContacts)
 	out.Seconds = fmt.Sprintf("%.1f", time.Since(start).Seconds())
@@ -309,6 +314,18 @@ func notFound(err error) bool {
 	return errors.As(err, &e) && e.Code == http.StatusNotFound
 }
 
+// withholds tells whether Gmail refuses one message for a reason of its own. Now and then it does that for a
+// while; the rest of the mailbox need not wait, and the weekly comparison asks for the message again.
+func withholds(err error) bool {
+	var e *googleapi.Error
+	return errors.As(err, &e) && e.Code == http.StatusBadRequest && strings.Contains(e.Error(), "failedPrecondition")
+}
+
+func (s *syncer) skip(id string) {
+	s.withheld.Add(1)
+	s.Log("Gmail does not hand over message %s; going on without it", id)
+}
+
 // recheck asks for the labels each message has now and drops the ones that no longer exist.
 func (s *syncer) recheck(ctx context.Context, ids, gone []string) (relabelled, deleted int, err error) {
 	var mu sync.Mutex
@@ -324,6 +341,10 @@ func (s *syncer) recheck(ctx context.Context, ids, gone []string) (relabelled, d
 		defer mu.Unlock()
 		if notFound(err) {
 			deletions = append(deletions, id)
+			return nil
+		}
+		if withholds(err) {
+			s.skip(id)
 			return nil
 		}
 		if err == nil {
@@ -424,6 +445,10 @@ func (s *syncer) download(ctx context.Context, id string) (json.RawMessage, erro
 	if notFound(err) {
 		return nil, nil
 	}
+	if withholds(err) {
+		s.skip(id)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -438,6 +463,10 @@ func (s *syncer) download(ctx context.Context, id string) (json.RawMessage, erro
 		}
 		return b.Data, nil
 	})
+	if withholds(err) {
+		s.skip(id)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +559,7 @@ func retry(ctx context.Context, fn func() error) error {
 		case err == nil:
 			return nil
 		case errors.As(err, &g):
-			again = g.Code == 429 || g.Code >= 500 || g.Code == 403 && strings.Contains(strings.ToLower(g.Body), "ratelimitexceeded")
+			again = g.Code == 429 || g.Code >= 500 || g.Code == 403 && strings.Contains(strings.ToLower(g.Body), "ratelimitexceeded") || withholds(err)
 		case errors.As(err, &c):
 			again = c.Status == 429 || c.Status == 502 || c.Status == 503
 		default:
