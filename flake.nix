@@ -21,7 +21,7 @@
           pname = "google-automation";
           version = "0.1.0";
           src = ./.;
-          vendorHash = "sha256-LXB9SHurRDxmfkGyh/NY6wGZeXZXWdYf1L11KoOznVY=";
+          vendorHash = "sha256-We9XzxbX6gatOd6Hw4L0o7vZ9UJ1alIXwt5bbKCi6SU=";
           subPackages = [ "." ];
           env.CGO_ENABLED = "1";
           doCheck = true;

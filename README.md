@@ -10,6 +10,9 @@ google-automation auth list
 google-automation auth activate you@example.com
 google-automation auth scopes
 google-automation auth logout
+google-automation cache status
+google-automation cache query --param '%invoice%' "select id, received_at, subject from gmail_messages where subject ilike \$1"
+google-automation cache sync --account you@example.com
 google-automation calendar calendars list
 google-automation calendar events create --summary "Dinner" --start "2026-06-10 20:00" --end "2026-06-10 21:00" --attendee person@example.com
 google-automation calendar events create --summary "Day off" --start 2026-06-10 --all-day --attendee person@example.com
@@ -152,6 +155,21 @@ Disable caching with:
 ```bash
 google-automation --no-cache contacts search shmuel
 ```
+
+## Copy in the personal cloud
+
+`cache sync` copies Gmail (all but the contents of attachments) and contacts to the `cache` schema of the
+personal cloud's Postgres, whose tables are described in `infra/oracle/postgres/cache.sql` of
+`skamensky/safe-phone`. The first run downloads everything; a run that was interrupted goes on where it
+stopped. Later runs read Gmail's history and the People API's sync token, so a run with nothing new makes
+about five requests. Once a week, or when Google no longer has the history, it compares a complete listing.
+Spam, trash and drafts are kept with their labels, and mail deleted from Gmail is deleted from the copy. It
+only reads from Google.
+
+`cache query` runs one SELECT on a login that can read those tables and nothing else. Both take their
+personal-cloud key from the personal-secrets helper (`PERSONAL_SECRETS` names another one). On a host without it,
+`GOOGLE_CACHE_KEY_FILE` names a private file with the `{"url", "token"}` record. `cache query` and
+`cache status` need no Google sign-in.
 
 ## Build
 

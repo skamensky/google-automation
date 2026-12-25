@@ -73,6 +73,7 @@ func NewRootCommand() *cobra.Command {
 	}
 
 	cmd.AddCommand(newAuthCommand(cfg))
+	cmd.AddCommand(newCacheCommand(cfg))
 	cmd.AddCommand(newCalendarCommand(cfg))
 	cmd.AddCommand(newContactsCommand(cfg))
 	cmd.AddCommand(newDocsCommand(cfg))
