@@ -277,3 +277,23 @@ func TestSyncGmail(t *testing.T) {
 		t.Fatal("synced another account")
 	}
 }
+
+func TestChatSyncRecord(t *testing.T) {
+	const xmlBody = `<conversation xmlns="google:archive:conversation">
+  <message xmlns="jabber:client" from="a" to="b"><body>test</body><time xmlns="google:timestamp" ms="9001"/></message>
+ </conversation>`
+	m := &gmail.Message{Id: "example", LabelIds: []string{"CHAT"}, Payload: &gmail.MessagePart{
+		Parts: []*gmail.MessagePart{
+			{MimeType: "text/xml", Body: &gmail.MessagePartBody{Data: b64(xmlBody)}},
+			{MimeType: "text/html", Body: &gmail.MessagePartBody{Data: b64("<p>Transcript</p>")}},
+		},
+	}}
+	r, err := newMessage(m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := encode(r)
+	if err != nil || !strings.Contains(string(raw), `"chats":[{"position":1,`) || r.Text != "Transcript" || len(r.Chats) != 1 || r.Chats[0].Body != "test" {
+		t.Fatalf("missing transcript or individual message: %v", err)
+	}
+}

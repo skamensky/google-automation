@@ -174,6 +174,26 @@ personal-cloud key from the personal-secrets helper (`PERSONAL_SECRETS` names an
 `GOOGLE_CACHE_KEY_FILE` names a private file with the `{"url", "token"}` record. `cache query` and
 `cache status` need no Google sign-in.
 
+## Google Talk chats archived in Gmail
+
+`cache sync` keeps the Gmail transcript and indexes its individual messages in
+`chat_messages`. Use the mailbox, Gmail ID and one-based XML position to find a
+message. Gap markers have no message body and leave a hole in the numbering.
+Use `sent_at` for the time of each message and `sender` and `recipient` for
+the original chat addresses, including device suffixes when present.
+
+```bash
+google-automation chat export --account you@example.com -o history.txt
+google-automation chat export --account you@example.com --json -o messages.json
+google-automation cache query "select sent_at,sender,body,gmail_id,position from chat_messages
+  where account = \$1 and search @@ websearch_to_tsquery('simple','holiday') order by sent_at" --param you@example.com
+```
+
+The command reads the personal cloud by default. To parse a previous
+`gmail export 'in:chats'` directory offline, add `--input DIRECTORY`. Supply
+the mailbox that owns that directory. The inventory identifies the files to read.
+The output is a private UTF-8 transcript or a JSON array sorted by UTC time, Gmail ID and position.
+
 ## Build
 
 ```bash

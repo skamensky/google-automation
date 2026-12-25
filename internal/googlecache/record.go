@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/skamensky/google-automation/internal/googlechat"
+
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
@@ -43,6 +45,8 @@ type message struct {
 	Headers         map[string][]string `json:"headers"`
 	AttachmentNames string              `json:"attachment_names"`
 	Attachments     []attachment        `json:"attachments"`
+
+	Chats []googlechat.Message `json:"chats,omitempty"`
 }
 
 type attachment struct {
@@ -64,6 +68,11 @@ func newMessage(m *gmail.Message, fetch func(attachmentID string) (string, error
 	out := &message{ID: m.Id, ThreadID: m.ThreadId, HistoryID: m.HistoryId, ReceivedAt: time.UnixMilli(m.InternalDate).UTC(),
 		Labels: some(m.LabelIds), Snippet: html.UnescapeString(m.Snippet), Size: m.SizeEstimate, Headers: map[string][]string{},
 		References: []string{}, To: []string{}, Cc: []string{}, Bcc: []string{}, Attachments: []attachment{}}
+	chats, err := googlechat.Parse(m, fetch)
+	if err != nil {
+		return nil, err
+	}
+	out.Chats = chats
 	if m.Payload == nil {
 		return out, nil
 	}
